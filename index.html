@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#191919" media="(prefers-color-scheme:dark)">
+<title>코인 모의매매</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#191919;--mut:#666;--line:#e4e4e4;--A:#257de0;--B:#f47230;--H:#00b894;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#191919;--fg:#efefef;--mut:#9c9c9c;--line:#3a3a3a;--A:#338ced;--B:#e76624;--H:#00a888;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:640px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:max(16px,env(safe-area-inset-top)) 18px max(28px,env(safe-area-inset-bottom));word-break:keep-all}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:30px 0 6px}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 16px}
+button:disabled{color:var(--mut)}
+.m{color:var(--mut);font-size:14px;margin:4px 0}.w{color:var(--bad);margin:10px 0}
+.s{border-bottom:1px solid var(--line);padding:16px 0}
+.r{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.k{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px}
+.big{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+svg{width:100%;height:auto;display:block;touch-action:pan-y}svg text{fill:var(--mut);font-size:12px}
+#tip{font-size:14px;min-height:42px;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<header><h1>코인 모의매매</h1><button id="go">새로고침</button></header>
+<p class="m" id="when" role="status">시세를 받는 중입니다. 처음에는 조금 걸립니다.</p>
+<p class="w" id="warn" role="alert" hidden></p>
+<main id="main"></main>
+<p class="m" style="margin-top:28px">비중은 코인별로 절반씩 나눈 자금 중 투자한 비율입니다. 가상 자금으로 계산한 결과이며 실제 주문은 없습니다. 투자 권유가 아닙니다.</p>
+<script type="module">
+import * as core from "./core.js";
+const { RULES, START, H4 } = core, $ = id => document.getElementById(id);
+const NAMES = { A: "전략 A · 일봉", B: "전략 B · 4시간봉", H: "그냥 보유" };
+const HOSTS = ["https://api.binance.com", "https://data-api.binance.vision"];
+const kst = (t, o = { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) =>
+  new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", ...o }).format(t);
+const pct = x => `${x < 0 ? "-" : "+"}${Math.abs(x * 100).toFixed(1)}%`;
+const usd = x => Math.round(x).toLocaleString("ko-KR");
+
+async function api(path) {
+  let error;
+  for (const h of HOSTS) {
+    try {
+      const r = await fetch(`${h}/api/v3/${path}`, { signal: AbortSignal.timeout(15000), cache: "no-store" });
+      if (r.ok) return await r.json();
+      error = Error("HTTP " + r.status);
+    } catch (e) { error = e; }
+  }
+  throw error;
+}
+
+// 받은 시세는 핸드폰에 저장해, 다음부터는 새 봉만 받는다
+const store = () => caches.open("bars-v1");
+async function saved(s) {
+  try { const r = await (await store()).match("/bars/" + s); return r ? await r.json() : []; } catch { return []; }
+}
+async function update(s, bars, now) {
+  const from = bars.length ? bars.at(-1)[0] + H4 : Date.UTC(2017, 7, 17), starts = [];
+  for (let t = from; t + H4 <= now; t += 1000 * H4) starts.push(t);
+  if (!starts.length) return bars;
+  const parts = await Promise.all(starts.map(t => api(`klines?symbol=${s}&interval=4h&limit=1000&startTime=${t}&endTime=${t + 1000 * H4 - 1}`)));
+  const all = bars.concat(core.finished(parts.flat().map(r => r.slice(0, 5).map(Number)), now));
+  core.checkBars(all);
+  if (all.at(-1)[0] + 2 * H4 <= now) throw Error("최신 시세가 아직 없습니다.");
+  try { await (await store()).put("/bars/" + s, new Response(JSON.stringify(all))); } catch { /* 저장 공간이 없어도 계산은 한다 */ }
+  return all;
+}
+
+function chart(r) {
+  const n = r.A.equity.length;
+  if (n < 2) return `<p class="m">그래프는 4시간봉이 2개 이상 쌓이면 나타납니다.</p>`;
+  const m = Math.min(n, 300), pick = Array.from({ length: m }, (_, i) => Math.round(i * (n - 1) / (m - 1)));
+  const ys = Object.entries(r).map(([k, v]) => [k, pick.map(i => v.equity[i][1])]), flat = ys.flatMap(y => y[1]);
+  let lo = Math.min(...flat), hi = Math.max(...flat);
+  const raw = (hi - lo || 1) / 3, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(x => x * mag).find(x => x >= raw);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  if (hi === lo) hi = lo + step;
+  const X = i => 56 + i / (m - 1) * 300, Y = v => 8 + (hi - v) / (hi - lo) * 180, times = pick.map(i => r.A.equity[i][0]);
+  let s = `<div id="tip"></div><svg id="svg" viewBox="0 0 360 212" role="img" aria-label="전략별 평가액 변화">`;
+  for (let i = 0; i <= Math.round((hi - lo) / step); i++) {
+    const v = lo + i * step;
+    s += `<line x1="56" x2="356" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="50" y="${Y(v) + 4}" text-anchor="end">${step < 1 ? v.toFixed(1) : usd(v)}</text>`;
+  }
+  for (const [k, y] of ys) s += `<polyline points="${y.map((v, i) => X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ")}" fill="none" stroke="var(--${k})" stroke-width="2" stroke-linejoin="round"/>`;
+  const day = { year: "2-digit", month: "numeric", day: "numeric" };
+  s += `<line id="cross" y1="8" y2="188" stroke="var(--mut)"/><text x="56" y="207">${kst(times[0], day)}</text><text x="356" y="207" text-anchor="end">${kst(times.at(-1), day)}</text></svg>`;
+  chart.after = () => {
+    const svg = $("svg"), show = i => {
+      i = Math.max(0, Math.min(m - 1, i));
+      $("cross").setAttribute("x1", X(i)); $("cross").setAttribute("x2", X(i));
+      $("tip").innerHTML = kst(times[i]) + "<br>" + ys.map(([k, y]) => `<span class="k" style="background:var(--${k})"></span>${k === "H" ? "보유" : k} ${usd(y[i])}`).join(" &nbsp; ");
+    };
+    const move = e => { const b = svg.getBoundingClientRect(); show(Math.round(((e.clientX - b.left) / b.width * 360 - 56) / 300 * (m - 1))); };
+    svg.addEventListener("pointerdown", move); svg.addEventListener("pointermove", move); show(m - 1);
+  };
+  return s;
+}
+
+function render(bars) {
+  const r = core.run(bars), warn = [];
+  let html = "";
+  for (const [k, v] of Object.entries(r)) {
+    const { ret, mdd } = core.stats(v.equity), w = c => v.weight[c] ? Math.round(v.weight[c] * 100) + "%" : "현금";
+    if (mdd > core.LIMIT[k]) warn.push(`중단 검토: ${NAMES[k]}의 최대 낙폭이 ${core.LIMIT[k] * 100}%를 넘었습니다.`);
+    html += `<section class="s"><div class="r"><span><span class="k" style="background:var(--${k})"></span>${NAMES[k]}</span><span class="big">${pct(ret)}</span></div>
+      <div class="r m"><span>평가액 ${usd(v.equity.length ? v.equity.at(-1)[1] : RULES.cash)} USDT</span><span>최대 낙폭 ${(mdd * 100).toFixed(1)}%</span></div>
+      <div class="r m"><span>비중 BTC ${w("BTC")}, ETH ${w("ETH")}</span><span>거래 ${v.trades.length}회</span></div></section>`;
+  }
+  const trades = Object.values(r).flatMap(v => v.trades).sort((a, b) => b.t - a.t).slice(0, 20);
+  html += `<h2>평가액 변화</h2>${chart(r)}<h2>최근 거래</h2>` + (trades.length ? trades.map(x =>
+    `<div class="s" style="padding:10px 0"><div class="r"><span><span class="k" style="background:var(--${x.strategy})"></span>${x.coin} ${x.side}</span><span>${x.price.toLocaleString("ko-KR")}</span></div>
+     <div class="r m"><span>${x.reason}</span><span>${kst(x.t)}</span></div></div>`).join("") : `<p class="m">아직 거래가 없습니다.</p>`);
+  $("main").innerHTML = html;
+  chart.after?.(); chart.after = null;
+  const last = Math.min(...RULES.symbols.map(s => bars[s].at(-1)[0])) + H4;
+  $("when").textContent = r.A.equity.length ? `시작 ${kst(START)} · ${kst(last)}까지의 시세` : `시작 ${kst(START)} · 첫 결과는 ${kst(Math.ceil(START / H4) * H4 + H4)} 이후 나옵니다.`;
+  return warn;
+}
+
+let busy = false;
+async function refresh() {
+  if (busy) return;
+  busy = true; $("go").disabled = true;
+  let bars = {}, warn = [];
+  try {
+    for (const s of RULES.symbols) bars[s] = await saved(s);
+    try {
+      const now = (await api("time")).serverTime;
+      const fresh = await Promise.all(RULES.symbols.map(s => update(s, bars[s], now)));
+      RULES.symbols.forEach((s, i) => bars[s] = fresh[i]);
+    } catch (e) {
+      const known = /시세|가격/.test(e.message) ? ` (${e.message})` : "";
+      warn.push(`새 시세를 받지 못했습니다.${known} ${RULES.symbols.every(s => bars[s].length) ? "저장된 시세로 보여줍니다." : "인터넷을 확인하고 새로고침을 눌러 주세요."}`);
+    }
+    if (RULES.symbols.every(s => bars[s].length)) warn.push(...render(bars)); else $("when").textContent = "표시할 시세가 없습니다.";
+  } catch (e) { warn.push("계산하지 못했습니다. " + e.message); }
+  $("warn").textContent = warn.join(" "); $("warn").hidden = !warn.length;
+  busy = false; $("go").disabled = false;
+}
+$("go").addEventListener("click", refresh);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+refresh();
+</script>
+</body>
+</html>
