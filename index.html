@@ -32,11 +32,11 @@ svg{width:100%;height:auto;display:block;touch-action:pan-y}svg text{fill:var(--
 <header><h1>코인 모의매매</h1><button id="go">새로고침</button></header>
 <p class="m" id="when" role="status">시세를 받는 중입니다. 처음에는 조금 걸립니다.</p>
 <p class="w" id="warn" role="alert" hidden></p>
-<main id="main"></main>
+<main><div id="main"></div><div id="practice"></div><div id="rest"></div></main>
 <p class="m" style="margin-top:28px">비중은 코인별로 절반씩 나눈 자금 중 투자한 비율입니다. 가상 자금으로 계산한 결과이며 실제 주문은 없습니다. 투자 권유가 아닙니다.</p>
 <script type="module">
 import * as core from "./core.js";
-const { RULES, START, START2, H4 } = core, $ = id => document.getElementById(id);
+const { RULES, RULES_P, START, START2, START_P, H4, DAY } = core, $ = id => document.getElementById(id);
 const NAMES = { A: "전략 A · 일봉", B: "전략 B · 4시간봉", C: "전략 C · 눌림목 매수", D: "전략 D · 이평 돌파", H: "그냥 보유" };
 const HOSTS = ["https://api.binance.com", "https://data-api.binance.vision"];
 const kst = (t, o = { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) =>
@@ -104,21 +104,80 @@ function chart(r) {
   return s;
 }
 
+function card(name, k, v, cash, unit) {
+  const { ret, mdd } = core.stats(v.equity, cash), w = c => v.weight[c] ? Math.round(v.weight[c] * 100) + "%" : "현금";
+  return `<section class="s"><div class="r"><span><span class="k" style="background:var(--${k})"></span>${name}</span><span class="big">${pct(ret)}</span></div>
+      <div class="r m"><span>평가액 ${usd(v.equity.length ? v.equity.at(-1)[1] : cash)}${unit}</span><span>최대 낙폭 ${(mdd * 100).toFixed(1)}%</span></div>
+      <div class="r m"><span>비중 BTC ${w("BTC")}, ETH ${w("ETH")}</span><span>거래 ${v.trades.length}회</span></div></section>`;
+}
+const list = trades => trades.length ? trades.map(x =>
+  `<div class="s" style="padding:10px 0"><div class="r"><span><span class="k" style="background:var(--${x.strategy})"></span>${tag(x.strategy)} · ${x.coin} ${x.side}</span><span>${x.price.toLocaleString("ko-KR")}</span></div>
+     <div class="r m"><span>${x.reason}</span><span>${kst(x.t)}</span></div></div>`).join("") : `<p class="m">아직 거래가 없습니다.</p>`;
+
+// 업비트는 웹페이지의 시세 요청을 10초에 한 번만 받는다. 지난 시세는 upbit.json에 담아 두고 그 뒤만 받는다
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let nextAsk = 0;
+async function upbit(path) {
+  for (let i = 0; ; i++) {
+    await wait(Math.max(0, nextAsk - Date.now())); // 큰 음수는 브라우저가 며칠짜리 대기로 바꾼다
+    let r;
+    try { r = await fetch("https://api.upbit.com/v1/candles/days?" + path, { signal: AbortSignal.timeout(15000), cache: "no-store" }); }
+    finally { nextAsk = Date.now() + 10500; }
+    if (r.ok) return r.json();
+    if (r.status !== 429 || i > 1) throw Error("HTTP " + r.status);
+  }
+}
+async function days(coin, base) {
+  const old = (await saved("KRW-" + coin)), bars = old.length > base[coin].length ? old : base[coin], add = new Map();
+  let to = "";
+  do {
+    const page = await upbit(`market=KRW-${coin}&count=200${to}`);
+    if (!page.length) break;
+    for (const x of page) add.set(Date.parse(x.candle_date_time_utc + "Z"), [x.opening_price, x.high_price, x.low_price, x.trade_price]);
+    to = `&to=${page.at(-1).candle_date_time_utc}Z`;
+  } while (Math.min(...add.keys()) > bars.at(-1)[0] + DAY);
+  const all = bars.concat([...add].filter(([t]) => t > bars.at(-1)[0]).sort((a, b) => a[0] - b[0]).map(([t, p]) => [t, ...p]));
+  core.checkDays(all, Date.now());
+  try { await (await store()).put("/bars/KRW-" + coin, new Response(JSON.stringify(all.slice(0, -1)))); } catch { /* 저장 공간이 없어도 계산은 한다 */ }
+  return all;
+}
+
+let busyP = false, freshP = 0;
+async function practice() {
+  if (busyP || Date.now() - freshP < 60000) return;
+  busyP = true;
+  const title = "<h2>전략 A 연습 모드 · 20만 원</h2>", box = $("practice");
+  if (!freshP) box.innerHTML = title + `<p class="m">업비트 시세를 받는 중입니다. 10초 넘게 걸립니다.</p>`;
+  try {
+    const base = await (await fetch("upbit.json")).json(), bars = {};
+    for (const c of Object.values(core.COINS)) bars[c] = await days(c, base);
+    const r = core.runPractice(bars), today = bars.BTC.at(-1)[0], orders = r.A.trades.filter(x => x.t === today);
+    const value = r.A.equity.length ? r.A.equity.at(-1)[1] : RULES_P.cash;
+    const text = today < START_P ? `첫 주문은 ${kst(today + DAY)}에 정해집니다.` : orders.length
+      ? "오늘의 연습 주문: " + orders.map(x => `${x.coin} ${x.side} ${usd(x.price * x.qty)}원`).join(", ") : "오늘은 연습 주문이 없습니다.";
+    box.innerHTML = title + `<p class="m">업비트 시세 · ${kst(Date.now())} 갱신</p><p>${text}</p>`
+      + (value <= core.FLOOR ? `<p class="w">평가액이 ${usd(core.FLOOR)}원 아래입니다. 실제 거래였다면 새 매수를 멈출 기준입니다.</p>` : "")
+      + card("전략 A 연습", "A", r.A, RULES_P.cash, "원") + card("그냥 보유", "H", r.H, RULES_P.cash, "원")
+      + (r.A.trades.length ? `<p class="m" style="margin-top:14px">최근 연습 거래</p>` + list(r.A.trades.slice(-5).reverse()) : "");
+    freshP = Date.now();
+  } catch (e) {
+    const known = /업비트|시세/.test(e.message) ? ` (${e.message})` : "";
+    const say = `<p class="w">업비트 시세를 받지 못했습니다.${known} 잠시 뒤 새로고침을 눌러 주세요.</p>`;
+    if (freshP) { box.querySelector(".w.e")?.remove(); box.insertAdjacentHTML("beforeend", say.replace('"w"', '"w e"')); } else box.innerHTML = title + say;
+  }
+  busyP = false;
+}
+
 function render(bars) {
   const r = core.run(bars), warn = [];
   let html = "";
   for (const [k, v] of Object.entries(r)) {
-    const { ret, mdd } = core.stats(v.equity), w = c => v.weight[c] ? Math.round(v.weight[c] * 100) + "%" : "현금";
-    if (mdd > core.LIMIT[k]) warn.push(`중단 검토: ${NAMES[k]}의 최대 낙폭이 ${core.LIMIT[k] * 100}%를 넘었습니다.`);
-    html += `<section class="s"><div class="r"><span><span class="k" style="background:var(--${k})"></span>${NAMES[k]}</span><span class="big">${pct(ret)}</span></div>
-      <div class="r m"><span>평가액 ${usd(v.equity.length ? v.equity.at(-1)[1] : RULES.cash)} USDT</span><span>최대 낙폭 ${(mdd * 100).toFixed(1)}%</span></div>
-      <div class="r m"><span>비중 BTC ${w("BTC")}, ETH ${w("ETH")}</span><span>거래 ${v.trades.length}회</span></div></section>`;
+    if (core.stats(v.equity).mdd > core.LIMIT[k]) warn.push(`중단 검토: ${NAMES[k]}의 최대 낙폭이 ${core.LIMIT[k] * 100}%를 넘었습니다.`);
+    html += card(NAMES[k], k, v, RULES.cash, " USDT");
   }
   const trades = Object.values(r).flatMap(v => v.trades).sort((a, b) => b.t - a.t).slice(0, 20);
-  html += `<h2>평가액 변화</h2>${chart(r)}<h2>최근 거래</h2>` + (trades.length ? trades.map(x =>
-    `<div class="s" style="padding:10px 0"><div class="r"><span><span class="k" style="background:var(--${x.strategy})"></span>${tag(x.strategy)} · ${x.coin} ${x.side}</span><span>${x.price.toLocaleString("ko-KR")}</span></div>
-     <div class="r m"><span>${x.reason}</span><span>${kst(x.t)}</span></div></div>`).join("") : `<p class="m">아직 거래가 없습니다.</p>`);
   $("main").innerHTML = html;
+  $("rest").innerHTML = `<h2>모의매매 평가액 변화</h2>${chart(r)}<h2>모의매매 최근 거래</h2>` + list(trades);
   chart.after?.(); chart.after = null;
   const last = Math.min(...RULES.symbols.map(s => bars[s].at(-1)[0])) + H4;
   $("when").textContent = r.A.equity.length ? `A·B 시작 ${kst(START)} · C·D 시작 ${kst(START2)} · ${kst(last)}까지의 시세` : `시작 ${kst(START)} · 첫 결과는 ${kst(Math.ceil(START / H4) * H4 + H4)} 이후 나옵니다.`;
@@ -127,6 +186,7 @@ function render(bars) {
 
 let busy = false;
 async function refresh() {
+  practice(); // 10초 넘게 걸려 따로 갱신한다
   if (busy) return;
   busy = true; $("go").disabled = true;
   let bars = {}, warn = [];
