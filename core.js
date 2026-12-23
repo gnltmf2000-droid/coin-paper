@@ -1,8 +1,13 @@
-// trader.py 와 같은 계산. 규칙을 바꾸면 두 곳을 함께 바꾸고 node test_app.mjs 로 확인한다.
+// trader.py(A·B), paper2.py(C·D)와 같은 계산. 규칙을 바꾸면 두 곳을 함께 바꾸고 node test_app.mjs 로 확인한다.
 export const START = 1797995805839; // results/paper/config.json 의 start
 export const RULES = {
   symbols: ["BTCUSDT", "ETHUSDT"], cash: 10000, cost: 0.0015, lookbacks: [5, 10, 20, 30, 60, 90, 150, 250, 360],
   vol_days: 90, vol_target: 0.25, band: 0.2, st_atr: 10, st_mult: 3, ema: 100, b_warmup: 210,
+};
+export const START2 = 1798032921020; // results/paper2/config.json 의 start
+export const RULES2 = {
+  symbols: RULES.symbols, cash: RULES.cash, cost: RULES.cost, rsi: [2, 10], c_trend: 200, c_exit: 5,
+  fast: 20, slow: 200, atr: 14, window: 20, d_warmup: 220,
 };
 export const COINS = { BTCUSDT: "BTC", ETHUSDT: "ETH" };
 export const LIMIT = { A: 0.25, B: 0.45 };
@@ -86,6 +91,43 @@ function decisionsB(bars) {
   return out;
 }
 
+function sma(v, n) {
+  let total = 0;
+  return v.map((x, i) => { total += x - (i >= n ? v[i - n] : 0); return i >= n - 1 ? total / n : null; });
+}
+
+function decisionsC(bars, start) {
+  const R = RULES2, [len, buy] = R.rsi, days = daily(bars), c = days.map(d => d[1]), trend = sma(c, R.c_trend), short = sma(c, R.c_exit);
+  let up = 0, down = 0, on = false;
+  return days.map(([t], i) => {
+    if (i) {
+      const change = c[i] - c[i - 1];
+      up += (Math.max(change, 0) - up) / len; down += (Math.max(-change, 0) - down) / len;
+      const rsi = up + down ? 100 * up / (up + down) : 50;
+      if (on) on = c[i] <= short[i];
+      else if (i >= R.c_trend && t + DAY >= start) on = rsi < buy && c[i] > trend[i];
+    }
+    return [t + DAY, +on, +on, on ? "눌림목" : "5일선 회복"];
+  });
+}
+
+function decisionsD(bars, start) {
+  const R = RULES2, W = R.window, c = bars.map(b => b[C]), fast = sma(c, R.fast), slow = sma(c, R.slow);
+  let atr = bars[0][H] - bars[0][L], squeeze = -W - 1, stop = 0, on = false;
+  return bars.map((b, i) => {
+    if (i) atr += (Math.max(b[H], c[i - 1]) - Math.min(b[L], c[i - 1]) - atr) / R.atr;
+    if (i >= R.d_warmup) {
+      if (Math.abs(fast[i] - slow[i]) <= atr) squeeze = i;
+      if (on) on = b[C] >= fast[i] && b[C] >= stop;
+      else if (b[T] + H4 >= start) {
+        on = slow[i] > slow[i - W] && b[C] > fast[i] && fast[i] > slow[i] && b[C] > b[O] && i - squeeze <= W && b[C] > Math.max(...c.slice(i - W, i));
+        stop = b[L];
+      }
+    }
+    return [b[T] + H4, +on, +on, on ? "이평 돌파" : "20이평 또는 손절선 이탈"];
+  });
+}
+
 function simulate(bars, dec, start, strategy, coin) {
   const { cost, band } = RULES;
   let cash = RULES.cash / RULES.symbols.length, qty = 0, costs = 0, signal = null, last = 0, k = 0;
@@ -113,11 +155,12 @@ function simulate(bars, dec, start, strategy, coin) {
   return { equity, trades, costs, weight: qty * last / (equity.length ? equity.at(-1)[1] : cash) };
 }
 
-export function run(barsBySymbol, start = START) {
+export function run(barsBySymbol, start = START, start2 = START2) {
   const end = Math.min(...RULES.symbols.map(s => barsBySymbol[s].at(-1)[T])), out = {};
   const bars = Object.fromEntries(RULES.symbols.map(s => [s, barsBySymbol[s].filter(b => b[T] <= end)]));
-  for (const [k, decide] of [["A", decisionsA], ["B", decisionsB], ["H", () => [[0, 1, 1, "보유 시작"]]]]) {
-    const sims = RULES.symbols.map(s => simulate(bars[s], decide(bars[s]), start, k, COINS[s]));
+  for (const [k, decide, from] of [["A", decisionsA, start], ["B", decisionsB, start], ["C", decisionsC, start2], ["D", decisionsD, start2],
+    ["H", () => [[0, 1, 1, "보유 시작"]], start]]) {
+    const sims = RULES.symbols.map(s => simulate(bars[s], decide(bars[s], from), from, k, COINS[s]));
     out[k] = {
       equity: sims[0].equity.map(([t, e], i) => {
         if (sims[1].equity[i]?.[0] !== t) throw Error("두 코인의 시세 시각이 서로 다릅니다.");

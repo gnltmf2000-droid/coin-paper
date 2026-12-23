@@ -11,8 +11,8 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#191919;--mut:#666;--line:#e4e4e4;--A:#257de0;--B:#f47230;--H:#00b894;--bad:#b42318}
-@media(prefers-color-scheme:dark){:root{--bg:#191919;--fg:#efefef;--mut:#9c9c9c;--line:#3a3a3a;--A:#338ced;--B:#e76624;--H:#00a888;--bad:#ff8a80}}
+:root{color-scheme:light dark;--bg:#fff;--fg:#191919;--mut:#666;--line:#e4e4e4;--A:#257de0;--B:#f47230;--C:#8e5bd0;--D:#c2417c;--H:#00b894;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#191919;--fg:#efefef;--mut:#9c9c9c;--line:#3a3a3a;--A:#338ced;--B:#e76624;--C:#a77be0;--D:#de6699;--H:#00a888;--bad:#ff8a80}}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:640px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:max(16px,env(safe-area-inset-top)) 18px max(28px,env(safe-area-inset-bottom));word-break:keep-all}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -25,7 +25,7 @@ button:disabled{color:var(--mut)}
 .k{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px}
 .big{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 svg{width:100%;height:auto;display:block;touch-action:pan-y}svg text{fill:var(--mut);font-size:12px}
-#tip{font-size:14px;min-height:42px;font-variant-numeric:tabular-nums}
+#tip{font-size:14px;min-height:63px;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -36,12 +36,13 @@ svg{width:100%;height:auto;display:block;touch-action:pan-y}svg text{fill:var(--
 <p class="m" style="margin-top:28px">비중은 코인별로 절반씩 나눈 자금 중 투자한 비율입니다. 가상 자금으로 계산한 결과이며 실제 주문은 없습니다. 투자 권유가 아닙니다.</p>
 <script type="module">
 import * as core from "./core.js";
-const { RULES, START, H4 } = core, $ = id => document.getElementById(id);
-const NAMES = { A: "전략 A · 일봉", B: "전략 B · 4시간봉", H: "그냥 보유" };
+const { RULES, START, START2, H4 } = core, $ = id => document.getElementById(id);
+const NAMES = { A: "전략 A · 일봉", B: "전략 B · 4시간봉", C: "전략 C · 눌림목 매수", D: "전략 D · 이평 돌파", H: "그냥 보유" };
 const HOSTS = ["https://api.binance.com", "https://data-api.binance.vision"];
 const kst = (t, o = { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) =>
   new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", ...o }).format(t);
 const pct = x => `${x < 0 ? "-" : "+"}${Math.abs(x * 100).toFixed(1)}%`;
+const tag = k => k === "H" ? "보유" : k;
 const usd = x => Math.round(x).toLocaleString("ko-KR");
 
 async function api(path) {
@@ -74,10 +75,10 @@ async function update(s, bars, now) {
 }
 
 function chart(r) {
-  const n = r.A.equity.length;
+  const n = r.A.equity.length; // 늦게 시작한 전략은 시작 전을 처음 자금으로 그린다
   if (n < 2) return `<p class="m">그래프는 4시간봉이 2개 이상 쌓이면 나타납니다.</p>`;
   const m = Math.min(n, 300), pick = Array.from({ length: m }, (_, i) => Math.round(i * (n - 1) / (m - 1)));
-  const ys = Object.entries(r).map(([k, v]) => [k, pick.map(i => v.equity[i][1])]), flat = ys.flatMap(y => y[1]);
+  const ys = Object.entries(r).map(([k, v]) => [k, pick.map(i => v.equity[i - n + v.equity.length]?.[1] ?? RULES.cash)]), flat = ys.flatMap(y => y[1]);
   let lo = Math.min(...flat), hi = Math.max(...flat);
   const raw = (hi - lo || 1) / 3, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(x => x * mag).find(x => x >= raw);
   lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
@@ -95,7 +96,7 @@ function chart(r) {
     const svg = $("svg"), show = i => {
       i = Math.max(0, Math.min(m - 1, i));
       $("cross").setAttribute("x1", X(i)); $("cross").setAttribute("x2", X(i));
-      $("tip").innerHTML = kst(times[i]) + "<br>" + ys.map(([k, y]) => `<span class="k" style="background:var(--${k})"></span>${k === "H" ? "보유" : k} ${usd(y[i])}`).join(" &nbsp; ");
+      $("tip").innerHTML = kst(times[i]) + "<br>" + ys.map(([k, y]) => `<span style="white-space:nowrap"><span class="k" style="background:var(--${k})"></span>${tag(k)} ${usd(y[i])}</span>`).join(" &nbsp; ");
     };
     const move = e => { const b = svg.getBoundingClientRect(); show(Math.round(((e.clientX - b.left) / b.width * 360 - 56) / 300 * (m - 1))); };
     svg.addEventListener("pointerdown", move); svg.addEventListener("pointermove", move); show(m - 1);
@@ -115,12 +116,12 @@ function render(bars) {
   }
   const trades = Object.values(r).flatMap(v => v.trades).sort((a, b) => b.t - a.t).slice(0, 20);
   html += `<h2>평가액 변화</h2>${chart(r)}<h2>최근 거래</h2>` + (trades.length ? trades.map(x =>
-    `<div class="s" style="padding:10px 0"><div class="r"><span><span class="k" style="background:var(--${x.strategy})"></span>${x.coin} ${x.side}</span><span>${x.price.toLocaleString("ko-KR")}</span></div>
+    `<div class="s" style="padding:10px 0"><div class="r"><span><span class="k" style="background:var(--${x.strategy})"></span>${tag(x.strategy)} · ${x.coin} ${x.side}</span><span>${x.price.toLocaleString("ko-KR")}</span></div>
      <div class="r m"><span>${x.reason}</span><span>${kst(x.t)}</span></div></div>`).join("") : `<p class="m">아직 거래가 없습니다.</p>`);
   $("main").innerHTML = html;
   chart.after?.(); chart.after = null;
   const last = Math.min(...RULES.symbols.map(s => bars[s].at(-1)[0])) + H4;
-  $("when").textContent = r.A.equity.length ? `시작 ${kst(START)} · ${kst(last)}까지의 시세` : `시작 ${kst(START)} · 첫 결과는 ${kst(Math.ceil(START / H4) * H4 + H4)} 이후 나옵니다.`;
+  $("when").textContent = r.A.equity.length ? `A·B 시작 ${kst(START)} · C·D 시작 ${kst(START2)} · ${kst(last)}까지의 시세` : `시작 ${kst(START)} · 첫 결과는 ${kst(Math.ceil(START / H4) * H4 + H4)} 이후 나옵니다.`;
   return warn;
 }
 
