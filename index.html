@@ -11,8 +11,8 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#191919;--mut:#666;--line:#e4e4e4;--A:#257de0;--B:#f47230;--C:#8e5bd0;--D:#c2417c;--H:#00b894;--bad:#b42318}
-@media(prefers-color-scheme:dark){:root{--bg:#191919;--fg:#efefef;--mut:#9c9c9c;--line:#3a3a3a;--A:#338ced;--B:#e76624;--C:#a77be0;--D:#de6699;--H:#00a888;--bad:#ff8a80}}
+:root{color-scheme:light dark;--bg:#fff;--fg:#191919;--mut:#666;--line:#e4e4e4;--A:#257de0;--B:#f47230;--C:#8e5bd0;--D:#c2417c;--E:#a87400;--H:#00b894;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#191919;--fg:#efefef;--mut:#9c9c9c;--line:#3a3a3a;--A:#338ced;--B:#e76624;--C:#a77be0;--D:#de6699;--E:#d9a520;--H:#00a888;--bad:#ff8a80}}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:640px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:max(16px,env(safe-area-inset-top)) 18px max(28px,env(safe-area-inset-bottom));word-break:keep-all}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -36,8 +36,8 @@ svg{width:100%;height:auto;display:block;touch-action:pan-y}svg text{fill:var(--
 <p class="m" style="margin-top:28px">비중은 코인별로 절반씩 나눈 자금 중 투자한 비율입니다. 가상 자금으로 계산한 결과이며 실제 주문은 없습니다. 투자 권유가 아닙니다.</p>
 <script type="module">
 import * as core from "./core.js";
-const { RULES, RULES_P, START, START2, START_P, H4, DAY } = core, $ = id => document.getElementById(id);
-const NAMES = { A: "전략 A · 일봉", B: "전략 B · 4시간봉", C: "전략 C · 눌림목 매수", D: "전략 D · 이평 돌파", H: "그냥 보유" };
+const { RULES, RULES_P, START, START2, START_E, START_P, H4, DAY } = core, $ = id => document.getElementById(id);
+const NAMES = { A: "전략 A · 일봉", B: "전략 B · 4시간봉", C: "전략 C · 눌림목 매수", D: "전략 D · 이평 돌파", E: "전략 E · 스윙 눌림목", H: "그냥 보유" };
 const HOSTS = ["https://api.binance.com", "https://data-api.binance.vision"];
 const kst = (t, o = { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) =>
   new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", ...o }).format(t);
@@ -180,7 +180,7 @@ function render(bars) {
   $("rest").innerHTML = `<h2>모의매매 평가액 변화</h2>${chart(r)}<h2>모의매매 최근 거래</h2>` + list(trades);
   chart.after?.(); chart.after = null;
   const last = Math.min(...RULES.symbols.map(s => bars[s].at(-1)[0])) + H4;
-  $("when").textContent = r.A.equity.length ? `A·B 시작 ${kst(START)} · C·D 시작 ${kst(START2)} · ${kst(last)}까지의 시세` : `시작 ${kst(START)} · 첫 결과는 ${kst(Math.ceil(START / H4) * H4 + H4)} 이후 나옵니다.`;
+  $("when").textContent = r.A.equity.length ? `A·B 시작 ${kst(START)} · C·D 시작 ${kst(START2)} · E 시작 ${kst(START_E)} · ${kst(last)}까지의 시세` : `시작 ${kst(START)} · 첫 결과는 ${kst(Math.ceil(START / H4) * H4 + H4)} 이후 나옵니다.`;
   return warn;
 }
 

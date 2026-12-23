@@ -1,4 +1,4 @@
-// trader.py(A·B), paper2.py(C·D), practice.py(연습 모드)와 같은 계산. 규칙을 바꾸면 두 곳을 함께 바꾸고 node test_app.mjs 로 확인한다.
+// trader.py(A·B), paper2.py(C·D·E), practice.py(연습 모드)와 같은 계산. 규칙을 바꾸면 두 곳을 함께 바꾸고 node test_app.mjs 로 확인한다.
 export const START = 1797995805839; // results/paper/config.json 의 start
 export const RULES = {
   symbols: ["BTCUSDT", "ETHUSDT"], cash: 10000, cost: 0.0015, lookbacks: [5, 10, 20, 30, 60, 90, 150, 250, 360],
@@ -9,6 +9,8 @@ export const RULES2 = {
   symbols: RULES.symbols, cash: RULES.cash, cost: RULES.cost, rsi: [2, 10], c_trend: 200, c_exit: 5,
   fast: 20, slow: 200, atr: 14, window: 20, d_warmup: 220,
 };
+export const START_E = 1798067958151; // results/paper2e/config.json 의 start
+export const RULES_E = { symbols: RULES.symbols, cash: RULES.cash, cost: RULES.cost, e_fast: 20, e_slow: 50 };
 export const START_P = 1798009244942; // results/practice/config.json 의 start
 export const RULES_P = {
   markets: ["KRW-BTC", "KRW-ETH"], cash: 200000, cost: RULES.cost, min_order: 5000, since: Date.UTC(2018, 0, 1),
@@ -48,7 +50,7 @@ export function daily(bars) {
     const have = new Set(g.map(b => b[T]));
     let complete = true;
     for (let x = t; x < t + DAY; x += H4) if (!have.has(x) && !GAPS.has(x)) complete = false;
-    if (complete) out.push([t, g.at(-1)[C]]);
+    if (complete) out.push([t, g.at(-1)[C], Math.min(...g.map(b => b[L]))]);
   }
   return out;
 }
@@ -134,6 +136,16 @@ function decisionsD(bars, start) {
   });
 }
 
+function decisionsE(bars, start) {
+  const R = RULES_E, days = daily(bars), c = days.map(d => d[1]), fast = sma(c, R.e_fast), slow = sma(c, R.e_slow);
+  let on = false;
+  return days.map(([t, close, low], i) => {
+    if (on) on = close >= slow[i];
+    else if (i >= R.e_slow && t + DAY >= start) on = fast[i] > slow[i] && low <= fast[i] && fast[i] < close;
+    return [t + DAY, +on, +on, on ? "20일선 눌림목" : "50일선 이탈"];
+  });
+}
+
 function simulate(bars, dec, start, strategy, coin, total = RULES.cash, min = 1e-6) {
   const { cost, band } = RULES;
   let cash = total / 2, qty = 0, costs = 0, signal = null, last = 0, k = 0;
@@ -161,10 +173,10 @@ function simulate(bars, dec, start, strategy, coin, total = RULES.cash, min = 1e
   return { equity, trades, costs, weight: qty * last / (equity.length ? equity.at(-1)[1] : cash) };
 }
 
-export function run(barsBySymbol, start = START, start2 = START2) {
+export function run(barsBySymbol, start = START, start2 = START2, startE = START_E) {
   const end = Math.min(...RULES.symbols.map(s => barsBySymbol[s].at(-1)[T])), out = {};
   const bars = Object.fromEntries(RULES.symbols.map(s => [s, barsBySymbol[s].filter(b => b[T] <= end)]));
-  for (const [k, decide, from] of [["A", b => decisionsA(daily(b)), start], ["B", decisionsB, start], ["C", decisionsC, start2], ["D", decisionsD, start2],
+  for (const [k, decide, from] of [["A", b => decisionsA(daily(b)), start], ["B", decisionsB, start], ["C", decisionsC, start2], ["D", decisionsD, start2], ["E", decisionsE, startE],
     ["H", () => [[0, 1, 1, "보유 시작"]], start]]) {
     const sims = RULES.symbols.map(s => simulate(bars[s], decide(bars[s], from), from, k, COINS[s]));
     out[k] = combine(sims);
